@@ -115,8 +115,14 @@ jobs:
           DRY_RUN:          ${{ inputs.dry_run == 'true' && '1' || '0' }}
         run: python3 scripts/populate_aiven_from_catalog.py
 
+      # Off by default. The populator above already wrote every entry to the
+      # database the Hub serves from. POST /remotes/sync makes the Hub web
+      # process re-download the whole catalog and re-fetch every manifest
+      # (~174k) in the background, which made api.matrixhub.io unresponsive
+      # on 2026-12-18. Set the repository variable HUB_RESYNC_AFTER_IMPORT
+      # to "true" only for small catalogs or a Hub that ingests out of process.
       - name: Ping matrix-hub to refresh its caches
-        if: success() && (inputs.dry_run != 'true')
+        if: success() && (inputs.dry_run != 'true') && vars.HUB_RESYNC_AFTER_IMPORT == 'true'
         shell: bash
         run: |
           # POST /remotes/sync is unauthenticated. The Hub re-reads
