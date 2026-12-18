@@ -60,7 +60,10 @@ jobs:
     name: catalog -> Aiven UPSERT -> Hub re-ingest
     runs-on: ubuntu-latest
     if: ${{ vars.DISABLE_SYNC_DB_FROM_CATALOG != 'true' }}
-    timeout-minutes: 30
+    # The full catalog import (~170k+ manifests) needs more than 30 minutes:
+    # run 50286233536 was cancelled at the 30-minute limit midway through.
+    # The populator upserts, so a run cut short resumes on the next attempt.
+    timeout-minutes: 120
 
     env:
       HUB_API: https://api.matrixhub.io
