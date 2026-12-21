@@ -1,0 +1,65 @@
+name: Catalog query health
+
+# Measures the queries behind GET /catalog on Aiven (EXPLAIN ANALYZE) and,
+# with "apply_fix", adds the indexes that keep them under the Hub's 3 s
+# statement timeout, then VACUUM (ANALYZE) entity. Index creation uses
+# CREATE INDEX CONCURRENTLY: no write lock, safe while api.matrixhub.io runs.
+# The report appears in the run summary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply_fix:
+        description: "Add the catalog indexes and VACUUM (ANALYZE) entity (unticked = measure only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-db-maintenance
+  cancel-in-progress: false
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify secret
+        env:
+          U: ${{ secrets.AIVEN_DATABASE_URL }}
+        run: |
+          if [ -z "$U" ]; then
+            echo "::error::AIVEN_DATABASE_URL secret is missing. Add it in Settings -> Secrets -> Actions."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install psycopg
+        run: pip install --quiet 'psycopg[binary]'
+
+      - name: Measure${{ inputs.apply_fix && ', fix and measure again' || '' }}
+        env:
+          AIVEN_URL: ${{ secrets.AIVEN_DATABASE_URL }}
+          APPLY_FIX: ${{ inputs.apply_fix }}
+        run: |
+          if [ "$APPLY_FIX" = "true" ]; then
+            python3 scripts/catalog_query_health.py --fix
+          else
+            python3 scripts/catalog_query_health.py
+          fi
+
+      - name: Check the live API
+        if: always()
+        run: |
+          for t in mcp_server agent tool; do
+            printf '%-11s ' "$t"
+            curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' --max-time 30 \
+              "https://api.matrixhub.io/catalog?type=${t}&limit=1"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
