@@ -53,6 +53,15 @@ INDEXES = [
 ]
 
 
+def emit(text: str) -> None:
+    """Print now and append to the run summary now (a dropped connection
+    later must not lose what was already measured)."""
+    print(text, flush=True)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+
 def to_libpq(u: str) -> str:
     u = re.sub(r"^postgresql\+(psycopg|asyncpg)://", "postgresql://", u)
     return re.sub(r"^postgres://", "postgresql://", u)
@@ -89,9 +98,59 @@ def sizes(conn) -> str:
         cur.execute("SELECT pg_size_pretty(pg_total_relation_size('entity')), "
                     "pg_size_pretty(pg_database_size(current_database()))")
         t, d = cur.fetchone()
-        cur.execute("SELECT indexname FROM pg_indexes WHERE tablename = 'entity' ORDER BY 1")
-        idx = ", ".join(r[0] for r in cur.fetchall())
+        cur.execute(
+            "SELECT c.relname, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+            "WHERE i.indrelid = 'entity'::regclass ORDER BY 1")
+        idx = ", ".join(name if valid else f"{name} (INVALID)" for name, valid in cur.fetchall())
     return f"entity rows: {n:,} · entity size: {t} · database size: {d}\n\nindexes: {idx}\n"
+
+
+def invalid_indexes(conn) -> set[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+            "WHERE i.indrelid = 'entity'::regclass AND NOT i.indisvalid")
+        return {r[0] for r in cur.fetchall()}
+
+
+def connect(url: str):
+    return psycopg.connect(to_libpq(url), autocommit=True, connect_timeout=20)
+
+
+def apply_fix(url: str, attempts: int = 3) -> None:
+    """Build the indexes one at a time, surviving a dropped connection.
+
+    An interrupted CREATE INDEX CONCURRENTLY leaves an INVALID index that
+    queries never use and that IF NOT EXISTS would silently keep, so invalid
+    leftovers of our own indexes are dropped and rebuilt.
+    """
+    ours = {name for name, _ in INDEXES}
+    for attempt in range(1, attempts + 1):
+        try:
+            conn = connect(url)
+            with conn.cursor() as cur:
+                cur.execute("SET statement_timeout = 0")
+                cur.execute("SET maintenance_work_mem = '64MB'")
+                cur.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+                for name in sorted(invalid_indexes(conn) & ours):
+                    emit(f"- dropping invalid leftover `{name}` from an interrupted build")
+                    cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+                for name, sql in INDEXES:
+                    t0 = time.perf_counter()
+                    emit(f"- building `{name}` ...")
+                    cur.execute(sql)
+                    emit(f"- `{name}` ready in {time.perf_counter() - t0:.1f}s")
+                t0 = time.perf_counter()
+                emit("- `VACUUM (ANALYZE) entity` ...")
+                cur.execute("VACUUM (ANALYZE) entity")
+                emit(f"- `VACUUM (ANALYZE) entity` done in {time.perf_counter() - t0:.1f}s\n")
+            conn.close()
+            return
+        except psycopg.OperationalError as e:
+            emit(f"- ⚠️ connection lost on attempt {attempt}/{attempts}: `{str(e).splitlines()[0]}`")
+            if attempt == attempts:
+                raise
+            time.sleep(int(os.environ.get("RETRY_WAIT", "30")) * attempt)
 
 
 def main() -> int:
@@ -102,26 +161,24 @@ def main() -> int:
     if not url:
         print("::error::set AIVEN_URL (or DATABASE_URL)")
         return 2
-    conn = psycopg.connect(to_libpq(url), autocommit=True, connect_timeout=20)
-    md = ["## Catalog query health", "", sizes(conn), report("Before" if a.fix else "Current", measure(conn))]
-    if a.fix:
-        with conn.cursor() as cur:
-            cur.execute("SET statement_timeout = 0")
-            cur.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
-            for name, sql in INDEXES:
-                t0 = time.perf_counter()
-                cur.execute(sql)
-                md.append(f"- created `{name}` in {time.perf_counter() - t0:.1f}s")
-            t0 = time.perf_counter()
-            cur.execute("VACUUM (ANALYZE) entity")
-            md.append(f"- `VACUUM (ANALYZE) entity` in {time.perf_counter() - t0:.1f}s\n")
-        md += [sizes(conn), report("After", after := measure(conn))]
-    text = "\n".join(md)
-    print(text)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(text + "\n")
-    if a.fix and any(ms >= API_TIMEOUT_MS for _, ms, _ in after):
+    conn = connect(url)
+    emit("## Catalog query health\n")
+    emit(sizes(conn))
+    emit(report("Before" if a.fix else "Current", measure(conn)))
+    conn.close()
+    if not a.fix:
+        return 0
+    apply_fix(url)
+    conn = connect(url)
+    emit(sizes(conn))
+    after = measure(conn)
+    emit(report("After", after))
+    left = invalid_indexes(conn)
+    conn.close()
+    if left:
+        print(f"::error::invalid indexes remain: {', '.join(sorted(left))}")
+        return 1
+    if any(ms >= API_TIMEOUT_MS for _, ms, _ in after):
         print("::warning::some catalog queries still exceed the API's 3 s limit after the fix")
     return 0
 
