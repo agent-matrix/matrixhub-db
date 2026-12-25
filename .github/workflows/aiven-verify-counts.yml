@@ -209,8 +209,8 @@ jobs:
           if [ "$DRIFT" -eq 0 ]; then
             echo "No drift - DB and API are in lockstep."
           else
-            echo "$DRIFT type(s) out of sync. The Hub probably needs to re-ingest:"
-            echo "  curl -X POST ${HUB_API}/remotes/sync"
+            echo "$DRIFT type(s) out of sync. If an import is running, check again when it is done; otherwise"
+            echo "run the 'Sync DB from catalog' workflow. The Hub reads this same database, so it never needs a re-ingest."
           fi
 
       - name: Check if entity table is empty
@@ -257,6 +257,6 @@ jobs:
             if [ "${DRIFT:-0}" = "0" ]; then
               echo ":white_check_mark: DB and API in lockstep."
             else
-              echo ":warning: $DRIFT type(s) drifted. Trigger \`POST ${HUB_API}/remotes/sync\` or run **Sync DB from catalog** to reconcile."
+              echo ":warning: $DRIFT type(s) drifted. Run **Sync DB from catalog** if no import is running."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

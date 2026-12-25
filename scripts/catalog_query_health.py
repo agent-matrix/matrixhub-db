@@ -95,14 +95,24 @@ def sizes(conn) -> str:
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM entity")
         n = cur.fetchone()[0]
-        cur.execute("SELECT pg_size_pretty(pg_total_relation_size('entity')), "
-                    "pg_size_pretty(pg_database_size(current_database()))")
-        t, d = cur.fetchone()
+        cur.execute("SELECT pg_size_pretty(pg_relation_size('entity')), pg_size_pretty(pg_total_relation_size('entity')), "
+                    "pg_size_pretty(pg_database_size(current_database())), pg_is_in_recovery(), "
+                    "current_setting('default_transaction_read_only'), current_setting('transaction_read_only')")
+        heap, total, db, recovery, ro_default, ro_now = cur.fetchone()
         cur.execute(
-            "SELECT c.relname, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
-            "WHERE i.indrelid = 'entity'::regclass ORDER BY 1")
-        idx = ", ".join(name if valid else f"{name} (INVALID)" for name, valid in cur.fetchall())
-    return f"entity rows: {n:,} · entity size: {t} · database size: {d}\n\nindexes: {idx}\n"
+            "SELECT c.relname, i.indisvalid, pg_relation_size(c.oid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+            "WHERE i.indrelid = 'entity'::regclass ORDER BY 3 DESC")
+        idx = cur.fetchall()
+        cur.execute("SELECT datname, pg_size_pretty(pg_database_size(datname)) FROM pg_database "
+                    "WHERE datistemplate = false ORDER BY pg_database_size(datname) DESC")
+        dbs = ", ".join(f"{d} {sz}" for d, sz in cur.fetchall())
+    lines = [f"entity rows: {n:,} · table data: {heap} · table + indexes: {total} · this database: {db}",
+             f"all databases: {dbs}",
+             f"read-only: default_transaction_read_only={ro_default}, transaction_read_only={ro_now}, "
+             f"standby (pg_is_in_recovery)={recovery}", "",
+             "| Index | Size | Valid |", "|---|---:|:---:|"]
+    lines += [f"| {name} | {size / 1024 / 1024:,.0f} MB | {'✅' if valid else '❌ INVALID'} |" for name, valid, size in idx]
+    return "\n".join(lines) + "\n"
 
 
 def invalid_indexes(conn) -> set[str]:
