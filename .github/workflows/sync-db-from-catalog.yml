@@ -86,6 +86,16 @@ jobs:
             exit 1
           fi
 
+      # Read the manifests from a clone. Fetching 480k files one by one made
+      # GitHub answer 429, and a green run lost half of the new entries.
+      - name: Check out the catalog
+        uses: actions/checkout@v4
+        with:
+          repository: agent-matrix/catalog
+          path: catalog
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -113,6 +123,9 @@ jobs:
           LIMIT:            ${{ inputs.limit || '0' }}
           WORKERS:          ${{ inputs.workers || '16' }}
           DRY_RUN:          ${{ inputs.dry_run == 'true' && '1' || '0' }}
+          CATALOG_INDEX_URL: file://${{ github.workspace }}/catalog/index.json
+          CATALOG_RAW_BASE:  file://${{ github.workspace }}/catalog/
+          CATALOG_SOURCE:    https://raw.githubusercontent.com/agent-matrix/catalog/main/index.json
         run: python3 scripts/populate_aiven_from_catalog.py
 
       # Off by default. The populator above already wrote every entry to the

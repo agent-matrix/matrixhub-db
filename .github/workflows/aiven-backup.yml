@@ -9,6 +9,8 @@ name: Aiven backup
 #   - Aiven service deletion / billing lapse,
 #   - regional incident.
 #
+# Contains only the public catalog tables, never the MCP gateway's.
+#
 # Required secret: AIVEN_DATABASE_URL
 #   postgresql://avnadmin:PASSWORD@pg-37455d5-matrixhub-db.c.aivencloud.com:24870/defaultdb?sslmode=require
 
@@ -84,10 +86,23 @@ jobs:
           ts="$(date -u +%Y%m%d_%H%M%SZ)"
           file="aiven-matrixhub-${ts}.dump"
           echo "Dumping to $file (custom format)…"
+          # Only the public catalog. This repository is public, so anyone can
+          # download the artifact, and the MCP gateway keeps users, password
+          # hashes and API tokens in the same database. (A pattern with * is
+          # allowed to match nothing.)
           pg_dump "$AIVEN_DATABASE_URL" \
+            -t public.entity -t public.remote -t public.mcp_endpoint -t public.embedding_chunk \
+            -t 'public.catalog_sync_stat*' -t 'public.alembic_version_hu*' \
             --format=custom --no-owner --no-privileges \
             --file="$file"
           ls -lh "$file"
+          other="$(pg_restore -l "$file" | awk '/ TABLE DATA /{print $7}' \
+            | grep -vxE 'entity|remote|mcp_endpoint|embedding_chunk|catalog_sync_state|alembic_version_hub' || true)"
+          if [ -n "$other" ]; then
+            rm -f "$file"
+            echo "::error::The dump holds tables that must not be public: $other"
+            exit 1
+          fi
           # row-count snapshot for quick sanity in summary
           counts="$(psql "$AIVEN_DATABASE_URL" -tAc \
             "SELECT 'entity='||(SELECT count(*) FROM entity)||', embedding_chunk='||(SELECT count(*) FROM embedding_chunk)||', remote='||(SELECT count(*) FROM remote);")"
