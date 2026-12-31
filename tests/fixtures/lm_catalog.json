@@ -1,0 +1,35 @@
+[
+  {
+    "publisher": "io.github.example",
+    "product_id": "maps",
+    "version": "1.0.0",
+    "transport": "stdio",
+    "artifact_digest": "sha256:adcdceebe66a548ec138f83a6a4f77a2f30dcc992fcc933aad40b857a7a8b4b4",
+    "manifest_path": "servers/io.github.example/maps-1.0.0/manifest.json",
+    "server_name": "io.github.example/maps",
+    "installable": false,
+    "proof_ref": null
+  },
+  {
+    "publisher": "io.github.example",
+    "product_id": "weather",
+    "version": "1.0.0",
+    "transport": "stdio",
+    "artifact_digest": "sha256:f3fb9b8bc03837b5d3344f326c163faf4e51cc6e1c7eaebfe157f7013238733f",
+    "manifest_path": "servers/io.github.example/weather-1.0.0/manifest.json",
+    "server_name": "io.github.example/weather",
+    "installable": true,
+    "proof_ref": "proof:1.0.0"
+  },
+  {
+    "publisher": "io.github.example",
+    "product_id": "weather",
+    "version": "2.0.0",
+    "transport": "stdio",
+    "artifact_digest": "sha256:85e5cc0d1984b3b51669344476d674dd357852b000c6a0a6aaeec75a8d78f04d",
+    "manifest_path": "servers/io.github.example/weather-2.0.0/manifest.json",
+    "server_name": "io.github.example/weather",
+    "installable": true,
+    "proof_ref": "proof:2.0.0"
+  }
+]
